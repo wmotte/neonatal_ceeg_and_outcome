@@ -6,8 +6,9 @@
 #
 # Revision figures (ggplot2, house style in plot_theme.R).
 #   fig_R1_roc                : ROC curves, clinical / EEG / combined (LightGBM)
-#   fig_R2_calibration        : calibration of the LightGBM models
-#   fig_R3_shap_stability     : SHAP rank stability (CV folds and bootstrap)
+#   fig_R2_calibration        : calibration, clinical / EEG / combined (LightGBM)
+#   fig_R3a_shap_stability_eeg      : SHAP rank stability (bootstrap refits), EEG model
+#   fig_R3b_shap_stability_combined : same, Clinical + EEG model
 #   fig_R4_forest_or          : standardised ORs, crude vs PMA + vigilance adjusted
 #   fig_R5_sensitivity        : AUC across sensitivity analyses
 #   figS_legacy_asymmetry     : why asymmetry dominated the original SHAP plot
@@ -60,7 +61,7 @@ fig1 <- ggplot(roc_df, aes(fpr, tpr, colour = factor(model, mod_lev))) +
 save_fig(fig1, "fig_R1_roc", width = 10, height = 4.2)
 
 # ---- R2 Calibration ------------------------------------------------------------
-cal_df <- oof_avg |> filter(model != "Clinical", outcome != "cognition") |>
+cal_df <- oof_avg |> filter(outcome != "cognition") |>
   group_by(outcome, model) |>
   mutate(bin = ntile(prob, 5)) |>
   group_by(outcome, model, bin) |>
@@ -69,9 +70,9 @@ cal_df <- oof_avg |> filter(model != "Clinical", outcome != "cognition") |>
             .groups = "drop")
 fig2 <- ggplot(cal_df, aes(pred, obs, colour = factor(model, mod_lev))) +
   geom_abline(colour = bc_palette["grey"], linetype = 2) +
-  geom_smooth(data = oof_avg |> filter(model != "Clinical", outcome != "cognition"),
-              aes(prob, y), method = "loess", formula = y ~ x, se = FALSE, linewidth = .6, span = 1) +
-  geom_pointrange(aes(ymin = lo, ymax = hi), size = .3, position = position_dodge(width = .02)) +
+  # straight segments between the quintile points; a smoother bends in the gaps
+  geom_line(linewidth = .6) +
+  geom_pointrange(aes(ymin = lo, ymax = hi), size = .3, linewidth = .4) +
   facet_wrap(~ out_lab(outcome)) +
   scale_colour_manual(values = model_colours, name = NULL) +
   scale_x_continuous(limits = c(0, 1), breaks = number_ticks(5)) +
@@ -80,18 +81,25 @@ fig2 <- ggplot(cal_df, aes(pred, obs, colour = factor(model, mod_lev))) +
   labs(x = "Predicted probability (out-of-fold)", y = "Observed proportion (quintiles, 95% CI)")
 save_fig(fig2, "fig_R2_calibration", width = 8, height = 4.4)
 
-# ---- R3 SHAP stability ---------------------------------------------------------
-st <- shp$stab |> filter(model == "EEG", outcome != "cognition") |>
-  mutate(src = if_else(str_detect(source, "CV"), "Across CV folds", "Across bootstrap refits"))
-ord <- st |> filter(src == "Across CV folds") |> group_by(variable) |>
-  summarise(r = mean(rank_median)) |> arrange(desc(r)) |> pull(variable)
-fig3 <- ggplot(st, aes(rank_median, factor(variable, ord, labels = CFG$eeg_all[ord]), colour = src)) +
-  geom_pointrange(aes(xmin = rank_lo, xmax = rank_hi), position = position_dodge(width = .6), size = .3) +
-  facet_wrap(~ out_lab(outcome)) +
-  scale_x_continuous(breaks = c(1, 5, 10, 14)) +
-  scale_colour_manual(values = unname(bc_palette[c("orange", "skyblue")]), name = NULL) +
-  labs(x = "SHAP importance rank (median, 95% interval; 1 = most important)", y = NULL)
-save_fig(fig3, "fig_R3_shap_stability", width = 9, height = 5.2)
+# ---- R3 SHAP stability (bootstrap refits) ----------------------------------------
+all_lab <- c(CFG$clin, CFG$eeg_all)
+plot_shap <- function(m) {
+  st <- shp$stab |> filter(model == m, outcome != "cognition", str_detect(source, "Bootstrap")) |>
+    mutate(type = if_else(variable %in% names(CFG$clin), "Clinical variable", "cEEG feature"))
+  ord <- st |> group_by(variable) |> summarise(r = mean(rank_median)) |> arrange(desc(r)) |> pull(variable)
+  n_var <- length(ord)
+  p <- ggplot(st, aes(rank_median, factor(variable, ord, labels = all_lab[ord]), colour = type)) +
+    geom_pointrange(aes(xmin = rank_lo, xmax = rank_hi), size = .3) +
+    facet_wrap(~ out_lab(outcome)) +
+    scale_x_continuous(breaks = c(1, seq(5, n_var, 5)), limits = c(1, n_var)) +
+    scale_colour_manual(values = c("cEEG feature" = model_colours[["EEG"]],
+                                   "Clinical variable" = bc_palette[["blue"]]), name = NULL) +
+    labs(x = sprintf("SHAP importance rank (median, 95%% interval over %d bootstrap refits; 1 = most important)",
+                     CFG$n_boot_shap), y = NULL)
+  if (n_distinct(st$type) == 1) p + theme(legend.position = "none") else p
+}
+save_fig(plot_shap("EEG"), "fig_R3a_shap_stability_eeg", width = 9, height = 4.6)
+save_fig(plot_shap("Clinical + EEG"), "fig_R3b_shap_stability_combined", width = 9, height = 5.8)
 
 # ---- R4 Forest plot of standardised ORs ----------------------------------------
 fo <- uni |> filter(model %in% c("crude", "adj_pma_vig")) |>
@@ -111,17 +119,19 @@ save_fig(fig4, "fig_R4_forest_or", width = 10, height = 5.2)
 
 # ---- R5 Sensitivity analyses ---------------------------------------------------
 se <- sensr$sens |> filter(metric == "auc", outcome != "cognition") |>
-  mutate(lab = sprintf("%s: %s (n=%d, events=%d)", scenario, label, n, events))
-fig5 <- ggplot(se, aes(estimate, fct_rev(factor(scenario)), colour = factor(model, mod_lev))) +
+  mutate(label = fct_rev(fct_inorder(label)))
+se_n <- se |> distinct(outcome, label, n, events)
+fig5 <- ggplot(se, aes(estimate, label, colour = factor(model, mod_lev))) +
   geom_vline(xintercept = .5, colour = bc_palette["grey"], linetype = 2) +
-  geom_pointrange(aes(xmin = lo, xmax = hi), position = position_dodge(width = .6), size = .25) +
+  geom_pointrange(aes(xmin = lo, xmax = hi), position = position_dodge(width = .5), size = .25) +
+  geom_text(data = se_n, aes(1.03, label, label = sprintf("%d/%d", events, n)), inherit.aes = FALSE,
+            hjust = 0, size = 2.8) +
   facet_wrap(~ out_lab(outcome)) +
   scale_colour_manual(values = model_colours, name = NULL) +
-  scale_x_continuous(breaks = number_ticks(5)) +
-  labs(x = "AUC (95% CI), LightGBM, repeated nested CV", y = NULL,
-       caption = paste(unique(paste0(se$scenario, " = ", se$label)), collapse = "; ")) +
-  theme(plot.caption = element_text(hjust = 0, size = 7))
-save_fig(fig5, "fig_R5_sensitivity", width = 10, height = 5)
+  scale_x_continuous(breaks = seq(.4, 1, .1)) +
+  coord_cartesian(xlim = c(.4, 1.15)) +
+  labs(x = "AUC (95% CI), LightGBM, repeated nested CV; right: events/n", y = NULL)
+save_fig(fig5, "fig_R5_sensitivity", width = 10, height = 3.8)
 
 # ---- S: legacy asymmetry artefact -------------------------------------------------
 sy <- legacy$sym |> filter(outcome != "cognition") |>
@@ -155,7 +165,8 @@ save_fig(figS2, "figS_qeeg_pma", width = 11, height = 5)
 # ---- S: permutation nulls ---------------------------------------------------------
 pn <- main$perm |> select(outcome, model, type, auc, p_perm, null) |> unnest(null) |>
   mutate(panel = sprintf("%s\n%s", CFG$outcomes[outcome],
-                         if_else(type == "label", "EEG model, outcome permuted", "Clinical + EEG, cEEG permuted")))
+                         if_else(type == "label", "EEG model, outcome permuted", "Clinical + EEG, cEEG permuted")),
+         panel = fct_inorder(panel))   # order of perm_jobs: EEG model on top, outcomes left to right
 pl <- distinct(pn, panel, auc, p_perm)
 figS3 <- ggplot(pn, aes(null)) +
   geom_histogram(bins = 40, fill = bc_palette["grey"], colour = "white") +
@@ -163,6 +174,7 @@ figS3 <- ggplot(pn, aes(null)) +
   geom_text(data = pl, aes(x = auc, y = Inf, label = sprintf("p = %.3f", p_perm)),
             hjust = 1.1, vjust = 1.5, size = 3) +
   facet_wrap(~ panel, ncol = 3) +
+  scale_y_continuous(expand = expansion(mult = c(.02, .15))) +   # room for the p-value
   labs(x = "Cross-validated AUC under the null (full pipeline per permutation)", y = "Count")
 save_fig(figS3, "figS_permutation", width = 10, height = 5.5)
 

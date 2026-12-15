@@ -4,16 +4,17 @@
 #
 # Willem M. (Wim) Otte, w.m.otte@umcutrecht.nl
 #
-# Sensitivity analyses (LightGBM; EEG and Clinical + EEG models):
-#   S1  + vigilance state as clinical covariate                  
+# Sensitivity analyses (LightGBM; EEG and Clinical + EEG models). CFG$sens_run
+# selects the scenarios that are run:
+#   S1  EEG model + vigilance state (already in the clinical model)
 #   S2  quantitative cEEG features normalised for PMA within
 #       the training folds                                       
 #   S3  PMA >= 37 weeks at cEEG                                  
 #   S4  excluding altered state of consciousness                
 #   S5  complete cases for all quantitative cEEG features         
 #   S6  excluding recordings with < 12 retained channels         
-#   S7  neonatal death: excluding deaths where the cEEG was cited
-#       (or possibly cited) in the redirection-of-care decision   
+#   S7  neonatal death: excluding deaths where the cEEG contributed
+#       to the redirection-of-care decision (eeg_involved = 1)
 #   S8  epilepsy: epilepsy-free children need >= 5 y follow-up    
 # Plus discrimination of the main models separately for deaths after
 # redirection of care and for other deaths, using the main out-of-fold
@@ -30,7 +31,7 @@ future::plan(future::multisession, workers = CFG$n_workers)
 clin <- names(CFG$clin); eeg <- names(CFG$eeg_all)
 scen <- list(
   S1 = list(label = "+ vigilance state", filter = function(d, o) d,
-            feat = list("EEG" = c(eeg, "vigilance"), "Clinical + EEG" = c(clin, "vigilance", eeg))),
+            feat = list("EEG" = c(eeg, "vigilance"))),
   S2 = list(label = "qEEG normalised for PMA (within folds)", filter = function(d, o) d, pma_norm = TRUE,
             feat = list("EEG" = c(eeg), "Clinical + EEG" = c(clin, eeg))),
   S3 = list(label = sprintf("PMA >= %d weeks at cEEG", CFG$min_pma_term),
@@ -39,11 +40,12 @@ scen <- list(
   S5 = list(label = "Complete quantitative cEEG", filter = function(d, o) filter(d, if_all(all_of(names(CFG$eeg_quant)), ~ !is.na(.x)))),
   S6 = list(label = sprintf("Excluding < %d channels", CFG$min_channels),
             filter = function(d, o) filter(d, is.na(n_channels) | n_channels >= CFG$min_channels)),
-  S7 = list(label = "Excluding deaths with cEEG (possibly) cited in redirection decision", only = "neo_death",
-            filter = function(d, o) filter(d, !(death_eeg_cited %in% c("cEEG cited", "Uncertain")))),
+  S7 = list(label = "Excluding neonatal deaths wherein cEEG contributed", only = "neo_death",
+            filter = function(d, o) filter(d, !(death_group %in% "Redirection, cEEG involved"))),
   S8 = list(label = sprintf("Epilepsy-free children with >= %d y follow-up", CFG$min_fu_epi_y), only = "epilepsy",
             filter = function(d, o) filter(d, epilepsy == 1 | fu_years >= CFG$min_fu_epi_y))
 )
+scen <- scen[CFG$sens_run]
 default_feat <- list("EEG" = eeg, "Clinical + EEG" = c(clin, eeg))
 
 jobs <- imap_dfr(scen, function(s, id) {
@@ -78,15 +80,15 @@ write_tsv(sens, file.path(CFG$dir_tab, "tab_sensitivity.tsv"))
 oof_main <- function(m) {
   main$jobs |> filter(outcome == "neo_death", model == m, algo == "lgb") |> pull(fit) |> pluck(1, "oof") |>
     group_by(row, record, y) |> summarise(prob = mean(prob), thr = mean(thr), .groups = "drop") |>
-    left_join(select(dat, record, death_redirection, death_eeg_cited), by = "record")
+    left_join(select(dat, record, death_redirection, death_group), by = "record")
 }
 redir <- map_dfr(c("EEG", "Clinical + EEG"), function(m) {
   o <- oof_main(m)
   surv <- filter(o, y == 0)
   grp <- list("Deaths after redirection of care" = filter(o, y == 1, death_redirection == 1),
-              "Other neonatal deaths" = filter(o, y == 1, death_redirection == 0),
-              "Deaths, cEEG cited in decision" = filter(o, y == 1, death_eeg_cited == "cEEG cited"),
-              "Deaths, cEEG not (clearly) cited" = filter(o, y == 1, death_eeg_cited != "cEEG cited"))
+              "  cEEG involved in decision" = filter(o, y == 1, death_group == "Redirection, cEEG involved"),
+              "  cEEG not involved in decision" = filter(o, y == 1, death_group == "Redirection, cEEG not involved"),
+              "Neonatal deaths without redirection of care" = filter(o, y == 1, death_redirection == 0))
   imap_dfr(grp, function(g, nm) {
     yy <- c(rep(1, nrow(g)), rep(0, nrow(surv))); pp <- c(g$prob, surv$prob)
     set.seed(CFG$seed)

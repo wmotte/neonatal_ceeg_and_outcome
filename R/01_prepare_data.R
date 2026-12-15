@@ -4,7 +4,7 @@
 #
 # Willem M. (Wim) Otte, w.m.otte@umcutrecht.nl
 #
-# Reads the SPSS database (20260330), recodes the variables used in the
+# Reads the SPSS database (20261008), recodes the variables used in the
 # revision, and writes data/derived/analysis_data.rds.
 #
 # Important: we start from the RAW (non-imputed) cEEG features. The *_new and
@@ -15,7 +15,9 @@
 if (!exists("CFG")) source(file.path("R", "00_config.R"))
 suppressPackageStartupMessages({ library(haven) })
 
-raw <- read_sav(CFG$sav)
+# The row order of the SPSS file differs between exports. Fold assignment depends
+# on it, so sort by record to keep results comparable between database versions.
+raw <- read_sav(CFG$sav) |> arrange(record)
 
 na_codes <- function(x) { x <- zap_labels(x); x[x %in% c(555, 777, 999)] <- NA; x }
 
@@ -42,8 +44,8 @@ dat <- raw |>
     cognition    = as.integer(zap_labels(cognition_new)),
     death_any    = as.integer(zap_labels(death)),
     # visual cEEG features (raw, so 'not assessable' -> NA)
-    bgp_abnormal = as.integer(na_codes(bgp) == 0),
-    asymmetry    = as.integer(na_codes(symmetry) == 0),
+    bgp_abnormal = as.integer(na_codes(bgp_wo_na) == 0),
+    asymmetry    = as.integer(na_codes(symmetry_wo_na) == 0),
     ieds         = as.integer(zap_labels(ieds)),
     rec_seiz     = as.integer(zap_labels(rec_seiz)),
     # quantitative cEEG features (raw, NA where not computable)
@@ -58,24 +60,26 @@ dat <- raw |>
     # follow-up and death timing
     date_eeg    = date_included_neo_eeg,
     date_death  = date_death,
-    eeg_to_death_days = as.numeric(date_death - date_included_neo_eeg),
+    eeg_to_death_days    = as.numeric(date_death - date_included_neo_eeg),
+    eeg_to_decision_days = as.numeric(date_decision - date_included_neo_eeg),
+    decision_to_death_days = as.numeric(date_death - date_decision),
     fu_years    = number_days_wo_neo_death / 365.25,   # birth -> last FU (neonatal survivors)
     followup_status = as_factor(followup_status),
-    cause_death,
+    redirection  = as.integer(zap_labels(redirection)),
+    eeg_involved = as.integer(zap_labels(eeg_involved)),   # cEEG part of the redirection decision
     # legacy prognostic scores computed in SPSS on the full cohort
     ps_neo_death = PS_neo_death, ps_epilepsy = PS_epilepsy_new, ps_cognition = PS_cognition_new
   ) |>
   mutate(
-    death_redirection = if_else(neo_death == 1L,
-                                as.integer(str_detect(cause_death, "^redirection of care")), NA_integer_),
-    death_eeg_cited   = case_when(neo_death != 1L ~ NA_character_,
-                                  record %in% CFG$death_eeg_cited ~ "cEEG cited",
-                                  record %in% CFG$death_eeg_uncertain ~ "Uncertain",
-                                  TRUE ~ "Not cited"),
+    death_redirection = if_else(neo_death == 1L, redirection, NA_integer_),
+    death_group = case_when(neo_death != 1L ~ NA_character_,
+                            redirection == 0L ~ "No redirection of care",
+                            eeg_involved == 1L ~ "Redirection, cEEG involved",
+                            eeg_involved == 0L ~ "Redirection, cEEG not involved"),
     qeeg_missing = as.integer(is.na(power_delta)),
     conn_missing = as.integer(is.na(corr_delta))
   ) |>
-  select(-cause_death)
+  select(-redirection, -eeg_involved)
 
 # ---- Sanity checks against the manuscript ------------------------------------
 stopifnot(nrow(dat) == 127,
@@ -83,10 +87,15 @@ stopifnot(nrow(dat) == 127,
           sum(!is.na(dat$epilepsy)) == 68, sum(dat$epilepsy, na.rm = TRUE) == 28,
           sum(!is.na(dat$cognition)) == 65, sum(dat$cognition, na.rm = TRUE) == 36,
           sum(dat$death_redirection, na.rm = TRUE) == 25,
+          sum(dat$death_group == "Redirection, cEEG involved", na.rm = TRUE) == 16,
+          sum(dat$death_group == "Redirection, cEEG not involved", na.rm = TRUE) == 9,
+          sum(dat$death_group == "No redirection of care", na.rm = TRUE) == 8,
+          all(dat$eeg_to_decision_days >= 0, na.rm = TRUE),
+          all(dat$decision_to_death_days >= 0, na.rm = TRUE),
           !anyNA(dat$ga_cat), !anyNA(dat$sex), !anyNA(dat$vigilance))
 
 # Optional: age at epilepsy onset (needed for a time-to-event analysis).
-# Not present in the 20260330 database; 05_descriptives.R checks again.
+# Not present in the 20261008 database; 02_descriptives.R checks again.
 CFG$has_epi_onset <- "age_epilepsy_onset_days" %in% names(raw)
 
 saveRDS(dat, file.path(CFG$dir_derived, "analysis_data.rds"))

@@ -33,13 +33,19 @@ CFG <- list()
   normalizePath(getwd(), mustWork = FALSE)
 }
 CFG$root        <- .find_root()
-CFG$dir_raw     <- file.path(CFG$root, "data", "raw")
-CFG$dir_legacy  <- file.path(CFG$root, "data", "legacy")
-CFG$dir_derived <- file.path(CFG$root, "data", "derived")
-CFG$dir_tab     <- file.path(CFG$root, "output", "tables")
-CFG$dir_fig     <- file.path(CFG$root, "output", "figures")
-CFG$dir_diag    <- file.path(CFG$root, "output", "diagnostics")
-CFG$sav         <- file.path(CFG$dir_raw, "20260330_Database_neonatal_EEG.sav")
+# Patient data and results live in private_data/, which git ignores. Each
+# analysis round (CFG$run) has its own derived data and output folder, so the
+# results of an earlier round are never overwritten.
+CFG$run         <- "20261215"
+CFG$dir_private <- file.path(CFG$root, "private_data")
+CFG$dir_raw     <- file.path(CFG$dir_private, "data", "raw")
+CFG$dir_legacy  <- file.path(CFG$dir_private, "data", "legacy")
+CFG$dir_derived <- file.path(CFG$dir_private, "data", paste0("derived_", CFG$run))
+CFG$dir_out     <- file.path(CFG$dir_private, paste0("output_", CFG$run))
+CFG$dir_tab     <- file.path(CFG$dir_out, "tables")
+CFG$dir_fig     <- file.path(CFG$dir_out, "figures")
+CFG$dir_diag    <- file.path(CFG$dir_out, "diagnostics")
+CFG$sav         <- file.path(CFG$dir_raw, "20261008_Database_neonatal_EEG.sav")
 CFG$legacy_csv  <- file.path(CFG$dir_legacy, "Dataset_20231124.csv")
 
 for (d in c(CFG$dir_derived, CFG$dir_tab, CFG$dir_fig, CFG$dir_diag)) {
@@ -74,15 +80,14 @@ CFG$eeg_quant  <- c(power_delta = "Spectral power, delta",
 CFG$eeg_all    <- c(CFG$eeg_visual, CFG$eeg_quant)
 
 # Clinical predictors available at the time of the cEEG. The four original
-# "confounders" plus PMA at cEEG (reviewer 3, comment 3). GA at birth and PMA
-# together also encode postnatal age at recording.
+# "confounders" plus PMA at cEEG and vigilance state (reviewer 3, comment 3).
+# GA at birth and PMA together also encode postnatal age at recording.
 CFG$clin       <- c(ga          = "Gestational age at birth",
                     pma         = "PMA at cEEG",
                     seizure_cat = "Neonatal seizures (aetiology)",
                     brain_injury = "Moderate-severe brain injury",
-                    medication  = "Medication affecting EEG")
-# Vigilance state is examined as a sensitivity covariate only (see 06_*).
-CFG$vigilance  <- c(vigilance = "Vigilance state")
+                    medication  = "Medication affecting EEG",
+                    vigilance   = "Vigilance state")
 
 # ---- Cross-validation and tuning ---------------------------------------------
 CFG$cv_folds    <- 5L     # outer folds (stratified)
@@ -101,12 +106,12 @@ CFG$n_boot_shap <- 200L   # bootstrap refits for SHAP stability
 CFG$min_channels <- 12L   # exclude recordings with < 12 of 18 channels retained
 CFG$min_pma_term <- 37    # PMA >= 37 weeks at cEEG subgroup
 CFG$min_fu_epi_y <- 5     # epilepsy-free children need >= 5 years follow-up
+# Scenarios of 06_ml_sensitivity.R to run; S0 is the main analysis. Also
+# defined there, but not part of this round: S1, S4, S5, S8.
+CFG$sens_run     <- c("S2", "S3", "S6", "S7")
 
-# ---- Deaths: cEEG documented as part of a redirection-of-care decision -------
-# Coded by WO from the free-text field `cause_death` (SPSS truncates it at 255
-# characters). To be verified by LN against the patient records.
-CFG$death_eeg_cited <- c("REC00683", "REC00725", "REC00829", "REC00889",
-                         "REC01001", "REC01087", "REC01099", "REC01192",
-                         "REC01291", "REC01335", "REC01349", "REC01609",
-                         "REC02391", "REC02398")
-CFG$death_eeg_uncertain <- c("REC01255", "REC02213", "REC02214", "REC02403")
+# ---- Workbook ----------------------------------------------------------------
+# Tables collected in revision_tables.xlsx (09_report.R), in this order.
+CFG$workbook <- c("tab3_revised_univariable", "tab4_revised_performance", "tab_delta_auc",
+                  "tab_permutation", "tab_sensitivity", "tab_death_by_redirection",
+                  "tab_death_timing", "tab_prediction_vs_channels", "tab_shap_stability")

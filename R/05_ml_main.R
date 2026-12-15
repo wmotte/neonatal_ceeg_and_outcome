@@ -6,14 +6,15 @@
 #
 # Prediction analysis.
 # For each outcome, three models replace the "propensity-adjusted" model:
-#   Clinical        : GA, PMA at cEEG, neonatal seizures, brain injury, medication
+#   Clinical        : GA, PMA at cEEG, neonatal seizures, brain injury, medication,
+#                     vigilance state
 #   EEG             : the 14 cEEG features, unadjusted
 #   Clinical + EEG  : both
 # Two algorithms: LightGBM (primary) and ridge logistic regression.
 # Validation: stratified 5-fold CV x 10 repeats, all preprocessing and tuning
 # inside the training folds (lib_ml.R).
-# Outputs: tab4_revised_performance.tsv, tab_delta_auc.tsv, tab_permutation.tsv,
-#          data/derived/ml_main.rds
+# Outputs: tab4_revised_performance.tsv (LightGBM only; ridge in ml_main.rds),
+#          tab_delta_auc.tsv, tab_permutation.tsv, ml_main.rds
 # ==============================================================================
 
 if (!exists("CFG")) source(file.path("R", "00_config.R"))
@@ -43,7 +44,7 @@ perf <- jobs |>
          events = map_int(fit, ~ sum(distinct(.x$oof, row, y)$y)),
          summ = map(fit, ~ summarise_cv(.x$oof))) |>
   select(-fit) |> unnest(summ)
-write_tsv(perf, file.path(CFG$dir_tab, "tab4_revised_performance.tsv"))
+write_tsv(filter(perf, algo == "lgb"), file.path(CFG$dir_tab, "tab4_revised_performance.tsv"))
 
 # ---- Incremental value of cEEG: Delta AUC (paired bootstrap) -----------------
 get_oof <- function(o, m, a) jobs$fit[[which(jobs$outcome == o & jobs$model == m & jobs$algo == a)]]$oof

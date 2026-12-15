@@ -7,7 +7,7 @@
 # Descriptive analyses:
 #   R1.1  missingness per variable                      -> tab_missingness.tsv
 #   R1.2  neonates with vs without quantitative cEEG     -> tab_qeeg_missing_vs_complete.tsv
-#   R3.2  timing of cEEG relative to death; redirection  -> tab_death_timing.tsv
+#   R3.2  timing of cEEG, redirection decision and death -> tab_death_timing.tsv
 #   R3.3  qEEG vs PMA and vigilance state; overlap of
 #         PMA/GA and vigilance/medication                -> tab_qeeg_by_pma_vigilance.tsv,
 #                                                           tab_vigilance_medication.tsv
@@ -51,10 +51,10 @@ compare_groups <- function(df, group, vars_cont, vars_bin, vars_fac) {
 }
 
 # ---- R1.1 Missingness per variable -------------------------------------------
-miss_vars <- c(names(CFG$clin), "vigilance", names(CFG$eeg_all), "n_channels",
+miss_vars <- c(names(CFG$clin), names(CFG$eeg_all), "n_channels",
                "neo_death", "epilepsy", "cognition")
 tab_miss <- tibble(variable = miss_vars) |>
-  mutate(label = coalesce(c(CFG$clin, CFG$vigilance, CFG$eeg_all)[variable], variable),
+  mutate(label = coalesce(c(CFG$clin, CFG$eeg_all)[variable], variable),
          n_total = nrow(dat),
          n_missing = map_int(variable, ~ sum(is.na(dat[[.x]]))),
          pct_missing = round(100 * n_missing / n_total, 1))
@@ -78,16 +78,19 @@ write_tsv(tab_qmiss, file.path(CFG$dir_tab, "tab_qeeg_missing_vs_complete.tsv"))
 
 # ---- R3.2 Timing of cEEG relative to death -----------------------------------
 deaths <- filter(dat, neo_death == 1) |>
-  mutate(group = if_else(death_redirection == 1, "Redirection of care", "Other death"))
+  mutate(redir = if_else(death_redirection == 1, "Redirection of care (all)", "No redirection of care"))
 death_summ <- function(df) summarise(df, n = n(),
-  eeg_to_death = fmt_med(eeg_to_death_days, 0),
-  within_7d    = fmt_n(eeg_to_death_days <= 7),
-  pma_at_eeg   = fmt_med(pma, 1),
-  eeg_cited    = sum(death_eeg_cited == "cEEG cited"),
-  eeg_uncertain = sum(death_eeg_cited == "Uncertain"), .groups = "drop")
+  eeg_to_decision   = if (all(is.na(eeg_to_decision_days))) NA_character_ else fmt_med(eeg_to_decision_days, 0),
+  decision_to_death = if (all(is.na(decision_to_death_days))) NA_character_ else fmt_med(decision_to_death_days, 0),
+  eeg_to_death      = fmt_med(eeg_to_death_days, 0),
+  same_day_eeg_decision = if (all(is.na(eeg_to_decision_days))) NA_character_ else fmt_n(eeg_to_decision_days == 0),
+  death_within_7d   = fmt_n(eeg_to_death_days <= 7),
+  pma_at_eeg        = fmt_med(pma, 1), .groups = "drop")
 tab_death <- bind_rows(
   deaths |> death_summ() |> mutate(group = "All neonatal deaths", .before = 1),
-  deaths |> group_by(group) |> death_summ())
+  deaths |> filter(death_redirection == 1) |> group_by(group = redir) |> death_summ(),
+  deaths |> group_by(group = death_group) |> death_summ() |> arrange(desc(group))) |>
+  rename_with(~ paste0(.x, "_days"), c(eeg_to_decision, decision_to_death, eeg_to_death))
 write_tsv(tab_death, file.path(CFG$dir_tab, "tab_death_timing.tsv"))
 
 # ---- R3.3 qEEG versus PMA, vigilance state and medication ---------------------
@@ -154,7 +157,8 @@ write_tsv(ch_dist, file.path(CFG$dir_tab, "tab_channel_distribution.tsv"))
 ch_death <- dat |> filter(!is.na(n_channels)) |>
   summarise(rho_channels_death = cor(n_channels, neo_death, method = "spearman"),
             p = suppressWarnings(wilcox.test(n_channels ~ neo_death)$p.value),
-            n_lt_min = sum(n_channels < CFG$min_channels))
+            min_channels = CFG$min_channels,
+            n_below_min = sum(n_channels < CFG$min_channels))
 write_tsv(ch_death, file.path(CFG$dir_tab, "tab_channels_vs_death.tsv"))
 
 message("[02] descriptives written to ", CFG$dir_tab)

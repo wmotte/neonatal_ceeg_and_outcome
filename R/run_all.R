@@ -39,5 +39,5 @@ writeLines(c(
   sort(vapply(pkgs, function(p) sprintf("%s\t%s", p$Package, p$Version), ""))
 ), prov)
 message("[run_all] wrote software provenance to ", prov)
-message(sprintf("\n[run_all] DONE in %.1f min. Tables and figures in output/.",
-                as.numeric(difftime(Sys.time(), t0, units = "mins"))))
+message(sprintf("\n[run_all] DONE in %.1f min. Tables and figures in %s.",
+                as.numeric(difftime(Sys.time(), t0, units = "mins")), CFG$dir_out))

@@ -4,15 +4,14 @@
 #
 # Willem M. (Wim) Otte, w.m.otte@umcutrecht.nl
 #
-# Collects all output tables.
+# Writes results_summary.md and revision_tables.xlsx (the tables in CFG$workbook).
 # ==============================================================================
 
 if (!exists("CFG")) source(file.path("R", "00_config.R"))
 
-tabs <- list.files(CFG$dir_tab, pattern = "\\.tsv$", full.names = TRUE)
-sheets <- set_names(map(tabs, read_tsv, show_col_types = FALSE),
-                    str_trunc(str_remove(basename(tabs), "\\.tsv$"), 31, ellipsis = ""))
-writexl::write_xlsx(sheets, file.path(CFG$root, "output", "revision_tables.xlsx"))
+sheets <- set_names(CFG$workbook) |>
+  map(~ read_tsv(file.path(CFG$dir_tab, paste0(.x, ".tsv")), show_col_types = FALSE, trim_ws = FALSE))
+writexl::write_xlsx(sheets, file.path(CFG$dir_out, "revision_tables.xlsx"))
 
 main  <- readRDS(file.path(CFG$dir_derived, "ml_main.rds"))
 sensr <- readRDS(file.path(CFG$dir_derived, "ml_sensitivity.rds"))
@@ -45,5 +44,5 @@ lines <- c("# Revision analyses: key numbers", "",
            "## Sensitivity analyses (AUC)", "",
            md_table(sensr$sens |> filter(metric == "auc") |>
                       transmute(scenario, label, outcome, model, n, events, auc = f3(estimate, lo, hi))))
-writeLines(lines, file.path(CFG$root, "output", "results_summary.md"))
+writeLines(lines, file.path(CFG$dir_out, "results_summary.md"))
 message("[09] report written")
