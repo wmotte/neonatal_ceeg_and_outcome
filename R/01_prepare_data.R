@@ -19,6 +19,19 @@ suppressPackageStartupMessages({ library(haven) })
 # on it, so sort by record to keep results comparable between database versions.
 raw <- read_sav(CFG$sav) |> arrange(record)
 
+# Corrections to the database that were confirmed after the export. They are
+# listed in a private file (one value per row), because they concern individual
+# patients; the SPSS file itself is left unchanged. The check on the old value
+# fails when a later export already contains the correction.
+corrections <- read_csv(CFG$corrections, col_types = "ccddc")
+for (i in seq_len(nrow(corrections))) {
+  k <- corrections[i, ]
+  row <- which(raw$record == k$record)
+  stopifnot(length(row) == 1, k$variable %in% names(raw),
+            isTRUE(as.numeric(raw[[k$variable]][row]) == k$old))
+  raw[[k$variable]][row] <- k$new
+}
+
 na_codes <- function(x) { x <- zap_labels(x); x[x %in% c(555, 777, 999)] <- NA; x }
 
 dat <- raw |>
@@ -87,8 +100,8 @@ stopifnot(nrow(dat) == 127,
           sum(!is.na(dat$epilepsy)) == 68, sum(dat$epilepsy, na.rm = TRUE) == 28,
           sum(!is.na(dat$cognition)) == 65, sum(dat$cognition, na.rm = TRUE) == 36,
           sum(dat$death_redirection, na.rm = TRUE) == 25,
-          sum(dat$death_group == "Redirection, cEEG involved", na.rm = TRUE) == 16,
-          sum(dat$death_group == "Redirection, cEEG not involved", na.rm = TRUE) == 9,
+          sum(dat$death_group == "Redirection, cEEG involved", na.rm = TRUE) == 15,
+          sum(dat$death_group == "Redirection, cEEG not involved", na.rm = TRUE) == 10,
           sum(dat$death_group == "No redirection of care", na.rm = TRUE) == 8,
           all(dat$eeg_to_decision_days >= 0, na.rm = TRUE),
           all(dat$decision_to_death_days >= 0, na.rm = TRUE),

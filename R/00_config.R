@@ -36,7 +36,7 @@ CFG$root        <- .find_root()
 # Patient data and results live in private_data/, which git ignores. Each
 # analysis round (CFG$run) has its own derived data and output folder, so the
 # results of an earlier round are never overwritten.
-CFG$run         <- "20261215"
+CFG$run         <- "20261217"
 CFG$dir_private <- file.path(CFG$root, "private_data")
 CFG$dir_raw     <- file.path(CFG$dir_private, "data", "raw")
 CFG$dir_legacy  <- file.path(CFG$dir_private, "data", "legacy")
@@ -46,6 +46,7 @@ CFG$dir_tab     <- file.path(CFG$dir_out, "tables")
 CFG$dir_fig     <- file.path(CFG$dir_out, "figures")
 CFG$dir_diag    <- file.path(CFG$dir_out, "diagnostics")
 CFG$sav         <- file.path(CFG$dir_raw, "20261008_Database_neonatal_EEG.sav")
+CFG$corrections <- file.path(CFG$dir_private, "data", "corrections.csv")
 CFG$legacy_csv  <- file.path(CFG$dir_legacy, "Dataset_20231124.csv")
 
 for (d in c(CFG$dir_derived, CFG$dir_tab, CFG$dir_fig, CFG$dir_diag)) {
